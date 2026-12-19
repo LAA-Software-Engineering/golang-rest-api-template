@@ -16,7 +16,7 @@ This repository provides a template for building a RESTful API using Go with fea
 Prerequisites: Go 1.26+, Docker, and Docker Compose.
 
 ```bash
-git clone https://github.com/araujo88/golang-rest-api-template
+git clone https://github.com/LAA-Software-Engineering/golang-rest-api-template
 cd golang-rest-api-template
 
 # 1. Create your .env and set two distinct secrets (each >= 32 bytes).
