@@ -46,6 +46,23 @@ func TestApplyPoolConfigFromEnv(t *testing.T) {
 	assert.Equal(t, time.Minute, cfg.MaxConnIdleTime)
 }
 
+func TestBuildPostgresDSNEscapesCredentials(t *testing.T) {
+	pass := "p@ss:w0rd/#?%"
+
+	cfg, err := pgxpool.ParseConfig(buildPostgresDSN("docker", pass, "db.internal", "5432", "app"))
+	require.NoError(t, err)
+
+	assert.Equal(t, pass, cfg.ConnConfig.Password)
+	assert.Equal(t, "docker", cfg.ConnConfig.User)
+	assert.Equal(t, "db.internal", cfg.ConnConfig.Host)
+	assert.Equal(t, uint16(5432), cfg.ConnConfig.Port)
+	assert.Equal(t, "app", cfg.ConnConfig.Database)
+
+	cfg, err = pgxpool.ParseConfig(buildPostgresDSN("docker", pass, "[::1]", "5432", "app"))
+	require.NoError(t, err)
+	assert.Equal(t, "::1", cfg.ConnConfig.Host)
+}
+
 func TestGetenvPositiveInt(t *testing.T) {
 	t.Setenv("DATABASE_TEST_GETENV_INT", "42")
 	assert.Equal(t, 42, getenvPositiveInt("DATABASE_TEST_GETENV_INT", 1))

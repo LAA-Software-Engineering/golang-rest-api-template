@@ -3,9 +3,10 @@ package database
 import (
 	"context"
 	_ "embed"
-	"fmt"
 	"log"
 	"math"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -98,6 +99,22 @@ func applyPoolConfig(cfg *pgxpool.Config) {
 	cfg.MaxConnIdleTime = getenvPositiveDuration("POSTGRES_CONN_MAX_IDLE_TIME", defaultPostgresConnMaxIdleTime)
 }
 
+// buildPostgresDSN assembles a postgres:// connection URL. Each component is
+// percent-encoded through net/url, so reserved characters in the credentials
+// (such as @, :, /, ?, # or %) are not reinterpreted as URL delimiters.
+// A host already wrapped in IPv6 brackets (for example "[::1]") is unwrapped
+// first so net.JoinHostPort does not add a second pair.
+func buildPostgresDSN(user, pass, host, port, name string) string {
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	u := url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(user, pass),
+		Host:   net.JoinHostPort(host, port),
+		Path:   "/" + name,
+	}
+	return u.String()
+}
+
 // NewDatabase opens a PostgreSQL connection pool using POSTGRES_* environment
 // variables, retries on failure, applies the embedded schema, and configures the
 // pool. It returns nil if the database cannot be opened, migrated, or configured.
@@ -108,7 +125,7 @@ func NewDatabase() *pgxpool.Pool {
 	db_pass := os.Getenv("POSTGRES_PASSWORD")
 	db_port := os.Getenv("POSTGRES_PORT")
 
-	dbURL := fmt.Sprintf("postgres://%s:%s@%s:%s/%s", db_user, db_pass, db_hostname, db_port, db_name)
+	dbURL := buildPostgresDSN(db_user, db_pass, db_hostname, db_port, db_name)
 
 	cfg, err := pgxpool.ParseConfig(dbURL)
 	if err != nil {
