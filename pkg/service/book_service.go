@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"time"
 
@@ -22,11 +23,8 @@ const BooksListCacheGenKey = "v1:books:list_cache_gen"
 
 // Sentinel errors for ListBooks singleflight and callers (e.g. HTTP handlers).
 var (
-	ErrListBooksDB        = errors.New("service: list books database")
-	ErrListBooksMarshal   = errors.New("service: list books marshal")
-	ErrListBooksRedis     = errors.New("service: list books redis set")
-	ErrListBooksUnmarshal = errors.New("service: list books cache unmarshal")
-	ErrBookForbidden      = errors.New("service: book forbidden")
+	ErrListBooksDB   = errors.New("service: list books database")
+	ErrBookForbidden = errors.New("service: book forbidden")
 )
 
 // BooksListDataCacheKey is the Redis key for a cached books list page (tests and docs).
@@ -121,6 +119,7 @@ func (s *BookService) bumpListCacheGeneration(ctx context.Context) {
 }
 
 // ListBooks returns books for the given query using Redis list cache and singleflight on miss.
+// Redis failures (read, write, corrupt entry) never fail the request; the store result is served.
 func (s *BookService) ListBooks(ctx context.Context, q repository.BookListQuery) ([]models.Book, error) {
 	if s.redis == nil {
 		return s.store.List(ctx, q)
@@ -132,10 +131,11 @@ func (s *BookService) ListBooks(ctx context.Context, q repository.BookListQuery)
 	cachedBooks, err := s.redis.Get(ctx, cacheKey).Result()
 	if err == nil {
 		var books []models.Book
-		if err := json.Unmarshal([]byte(cachedBooks), &books); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrListBooksUnmarshal, err)
+		if uerr := json.Unmarshal([]byte(cachedBooks), &books); uerr == nil {
+			return books, nil
+		} else {
+			log.Printf("service: ListBooks cache unmarshal failed (falling back to store): key=%s: %v", cacheKey, uerr)
 		}
-		return books, nil
 	}
 
 	out, err, _ := s.listSF.Do(cacheKey, func() (interface{}, error) {
@@ -143,12 +143,13 @@ func (s *BookService) ListBooks(ctx context.Context, q repository.BookListQuery)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrListBooksDB, err)
 		}
-		serializedBooks, err := json.Marshal(loaded)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrListBooksMarshal, err)
+		serializedBooks, merr := json.Marshal(loaded)
+		if merr != nil {
+			log.Printf("service: ListBooks cache marshal failed (serving uncached): key=%s: %v", cacheKey, merr)
+			return loaded, nil
 		}
-		if err := s.redis.Set(ctx, cacheKey, serializedBooks, time.Minute).Err(); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrListBooksRedis, err)
+		if serr := s.redis.Set(ctx, cacheKey, serializedBooks, time.Minute).Err(); serr != nil {
+			log.Printf("service: ListBooks cache set failed (serving uncached): key=%s: %v", cacheKey, serr)
 		}
 		return loaded, nil
 	})
