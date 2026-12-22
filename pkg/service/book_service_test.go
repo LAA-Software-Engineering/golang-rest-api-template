@@ -152,7 +152,7 @@ func TestListBooksCacheHit(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-func TestListBooksCacheUnmarshalError(t *testing.T) {
+func TestListBooksCacheUnmarshalErrorFallsBackToStore(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	mockRedis := cache.NewMockCache(ctrl)
@@ -164,10 +164,17 @@ func TestListBooksCacheUnmarshalError(t *testing.T) {
 		mockRedis.EXPECT().Get(gomock.Any(), dataKey).Return(redis.NewStringResult("not-json", nil)),
 	)
 
-	svc := NewBookService(&fakeBookStore{}, mockRedis, nil)
-	_, err := svc.ListBooks(context.Background(), q)
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, ErrListBooksUnmarshal)
+	want := []models.Book{{Title: "t", Author: "a"}}
+	mockRedis.EXPECT().Set(gomock.Any(), dataKey, gomock.Any(), time.Minute).Return(redis.NewStatusResult("OK", nil))
+	store := &fakeBookStore{
+		listFn: func(q repository.BookListQuery) ([]models.Book, error) {
+			return want, nil
+		},
+	}
+	svc := NewBookService(store, mockRedis, nil)
+	got, err := svc.ListBooks(context.Background(), q)
+	assert.NoError(t, err)
+	assert.Equal(t, want, got)
 }
 
 func TestListBooksStoreError(t *testing.T) {
@@ -261,7 +268,7 @@ func TestListBooksSingleflightCoalescesConcurrentMiss(t *testing.T) {
 	assert.Equal(t, int32(1), listCalls.Load(), "store.List must run once for coalesced cache misses (#124)")
 }
 
-func TestListBooksRedisSetError(t *testing.T) {
+func TestListBooksRedisSetErrorFailsOpen(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	mockRedis := cache.NewMockCache(ctrl)
@@ -281,9 +288,9 @@ func TestListBooksRedisSetError(t *testing.T) {
 		},
 	}
 	svc := NewBookService(store, mockRedis, nil)
-	_, err := svc.ListBooks(context.Background(), q)
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, ErrListBooksRedis)
+	got, err := svc.ListBooks(context.Background(), q)
+	assert.NoError(t, err)
+	assert.Equal(t, want, got)
 }
 
 func TestListBooksDistinctFiltersUseDistinctCacheKeys(t *testing.T) {

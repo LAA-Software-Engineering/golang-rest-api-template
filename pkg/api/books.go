@@ -180,12 +180,6 @@ func (h *bookHandler) FindBooks(c *gin.Context) {
 		switch {
 		case errors.Is(err, service.ErrListBooksDB):
 			httperr.Write(c, http.StatusInternalServerError, "Failed to list books")
-		case errors.Is(err, service.ErrListBooksMarshal):
-			httperr.Write(c, http.StatusInternalServerError, "Failed to marshal data")
-		case errors.Is(err, service.ErrListBooksRedis):
-			httperr.Write(c, http.StatusInternalServerError, "Failed to set cache")
-		case errors.Is(err, service.ErrListBooksUnmarshal):
-			httperr.Write(c, http.StatusInternalServerError, "Failed to unmarshal cached data")
 		default:
 			httperr.Write(c, http.StatusInternalServerError, "Failed to list books")
 		}

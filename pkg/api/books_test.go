@@ -506,6 +506,33 @@ func TestFindBooksDatabaseError(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "Failed to list books")
 }
 
+func TestFindBooksRedisSetErrorStill200(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockStore := repository.NewMockBookPersistence(ctrl)
+	mockCache := cache.NewMockCache(ctrl)
+	h := newBookHandler(mockStore, mockCache)
+
+	gin.SetMode(gin.TestMode)
+	r := gin.Default()
+	r.GET("/books", h.FindBooks)
+
+	gomock.InOrder(
+		mockCache.EXPECT().Get(gomock.Any(), service.BooksListCacheGenKey).Return(redis.NewStringResult("", redis.Nil)),
+		mockCache.EXPECT().Get(gomock.Any(), service.BooksListDataCacheKey(0, defaultBookListQuery(0, 10))).Return(redis.NewStringResult("", redis.Nil)),
+	)
+	mockStore.EXPECT().List(gomock.Any(), gomock.Any()).Return([]models.Book{{Title: "t", Author: "a"}}, nil)
+	mockCache.EXPECT().Set(gomock.Any(), service.BooksListDataCacheKey(0, defaultBookListQuery(0, 10)), gomock.Any(), time.Minute).Return(redis.NewStatusResult("", errors.New("redis down")))
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/books?offset=0&limit=10", nil)
+	r.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "\"title\":\"t\"")
+}
+
 func TestUpdateBookDatabaseErrorOnUpdates(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
