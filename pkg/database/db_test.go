@@ -2,6 +2,8 @@ package database
 
 import (
 	"math"
+	"net"
+	"strconv"
 	"testing"
 	"time"
 
@@ -44,6 +46,65 @@ func TestApplyPoolConfigFromEnv(t *testing.T) {
 	assert.Equal(t, int32(10), cfg.MinIdleConns, "idle should be capped at max open")
 	assert.Equal(t, 2*time.Hour, cfg.MaxConnLifetime)
 	assert.Equal(t, time.Minute, cfg.MaxConnIdleTime)
+}
+
+func TestBuildPostgresDSNEscapesCredentials(t *testing.T) {
+	pass := "p@ss:w0rd/#?%"
+
+	cfg, err := pgxpool.ParseConfig(buildPostgresDSN("docker", pass, "db.internal", "5432", "app"))
+	require.NoError(t, err)
+
+	assert.Equal(t, pass, cfg.ConnConfig.Password)
+	assert.Equal(t, "docker", cfg.ConnConfig.User)
+	assert.Equal(t, "db.internal", cfg.ConnConfig.Host)
+	assert.Equal(t, uint16(5432), cfg.ConnConfig.Port)
+	assert.Equal(t, "app", cfg.ConnConfig.Database)
+
+	cfg, err = pgxpool.ParseConfig(buildPostgresDSN("docker", pass, "[::1]", "5432", "app"))
+	require.NoError(t, err)
+	assert.Equal(t, "::1", cfg.ConnConfig.Host)
+}
+
+// endpointsOf returns the distinct host/port pairs pgx will dial, in order:
+// the primary first, then the fallbacks. pgx also adds same-host fallbacks for
+// TLS retries, so duplicates are dropped before comparing.
+func endpointsOf(cfg *pgxpool.Config) []string {
+	pairs := []string{net.JoinHostPort(cfg.ConnConfig.Host, strconv.Itoa(int(cfg.ConnConfig.Port)))}
+	for _, fb := range cfg.ConnConfig.Fallbacks {
+		pairs = append(pairs, net.JoinHostPort(fb.Host, strconv.Itoa(int(fb.Port))))
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range pairs {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func TestBuildPostgresDSNPreservesHostList(t *testing.T) {
+	t.Run("failover list keeps per-host ports", func(t *testing.T) {
+		cfg, err := pgxpool.ParseConfig(buildPostgresDSN("docker", "pw", "primary:5433,replica", "5432", "app"))
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"primary:5433", "replica:5432"}, endpointsOf(cfg))
+	})
+
+	t.Run("bracketed IPv6 entries are unwrapped per endpoint", func(t *testing.T) {
+		cfg, err := pgxpool.ParseConfig(buildPostgresDSN("docker", "pw", "[::1]:5433,[2001:db8::2],db2", "5432", "app"))
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"[::1]:5433", "[2001:db8::2]:5432", "db2:5432"}, endpointsOf(cfg))
+	})
+
+	t.Run("single bracketed IPv6 host is not double wrapped", func(t *testing.T) {
+		cfg, err := pgxpool.ParseConfig(buildPostgresDSN("docker", "pw", "[::1]", "5432", "app"))
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"[::1]:5432"}, endpointsOf(cfg))
+	})
 }
 
 func TestGetenvPositiveInt(t *testing.T) {

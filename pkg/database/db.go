@@ -3,9 +3,10 @@ package database
 import (
 	"context"
 	_ "embed"
-	"fmt"
 	"log"
 	"math"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -98,6 +99,52 @@ func applyPoolConfig(cfg *pgxpool.Config) {
 	cfg.MaxConnIdleTime = getenvPositiveDuration("POSTGRES_CONN_MAX_IDLE_TIME", defaultPostgresConnMaxIdleTime)
 }
 
+// buildPostgresDSN assembles a postgres:// connection URL. Credentials and the
+// database name are percent-encoded through net/url, so reserved characters
+// (such as @, :, /, ?, # or %) are not reinterpreted as URL delimiters.
+//
+// POSTGRES_HOST may be a PostgreSQL host list, comma-separated, with an optional
+// port per entry (for example "primary:5433,replica"). The list is kept as-is,
+// so pgx sees the same primary and fallback endpoints as before. Each entry
+// gets POSTGRES_PORT only when it has no port of its own. An IPv6 literal is
+// unwrapped from its brackets and rejoined by net.JoinHostPort, so it is never
+// double-bracketed.
+func buildPostgresDSN(user, pass, hostList, port, name string) string {
+	entries := strings.Split(hostList, ",")
+	for i, entry := range entries {
+		entries[i] = normalizePostgresEndpoint(strings.TrimSpace(entry), port)
+	}
+	u := url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(user, pass),
+		Host:   strings.Join(entries, ","),
+		Path:   "/" + name,
+	}
+	return u.String()
+}
+
+// normalizePostgresEndpoint returns one host-list entry as "host:port". It
+// applies the default port only when the entry does not already have one.
+func normalizePostgresEndpoint(entry, defaultPort string) string {
+	if strings.HasPrefix(entry, "[") {
+		end := strings.Index(entry, "]")
+		if end < 0 {
+			return entry // malformed; let pgx report it
+		}
+		host := entry[1:end]
+		rest := entry[end+1:]
+		if rest == "" {
+			return net.JoinHostPort(host, defaultPort)
+		}
+		return entry // already "[host]:port"
+	}
+	if strings.Count(entry, ":") == 1 {
+		return entry // "host:port"
+	}
+	// No colon (hostname or IPv4), or several colons (bare IPv6 literal).
+	return net.JoinHostPort(entry, defaultPort)
+}
+
 // NewDatabase opens a PostgreSQL connection pool using POSTGRES_* environment
 // variables, retries on failure, applies the embedded schema, and configures the
 // pool. It returns nil if the database cannot be opened, migrated, or configured.
@@ -108,7 +155,7 @@ func NewDatabase() *pgxpool.Pool {
 	db_pass := os.Getenv("POSTGRES_PASSWORD")
 	db_port := os.Getenv("POSTGRES_PORT")
 
-	dbURL := fmt.Sprintf("postgres://%s:%s@%s:%s/%s", db_user, db_pass, db_hostname, db_port, db_name)
+	dbURL := buildPostgresDSN(db_user, db_pass, db_hostname, db_port, db_name)
 
 	cfg, err := pgxpool.ParseConfig(dbURL)
 	if err != nil {
