@@ -1,7 +1,7 @@
 # Go REST API Template
 
-[![license](https://img.shields.io/badge/license-MIT-green)](https://raw.githubusercontent.com/araujo88/golang-rest-api-template/main/LICENSE)
-[![build](https://github.com/araujo88/golang-rest-api-template/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/araujo88/golang-rest-api-template/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![build](https://github.com/LAA-Software-Engineering/golang-rest-api-template/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LAA-Software-Engineering/golang-rest-api-template/actions/workflows/ci.yml)
 [![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![sqlc](https://img.shields.io/badge/db-sqlc%20%2B%20pgx-2596BE)](https://sqlc.dev)
 [![Gin](https://img.shields.io/badge/web-Gin-008ECF)](https://github.com/gin-gonic/gin)
